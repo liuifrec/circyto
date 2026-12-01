@@ -4,22 +4,25 @@
 established circRNA detectors: manifests and demultiplexing, alignment reuse,
 QC, host-gene provenance, sparse matrices, AnnData and optional RNA/circ MuData.
 See the [documented software comparison](circrna_workflow_comparison.md).
-The offline HTML reporter is now present on `main` following the November 20
-merges; it should not be treated as evidence from the submitted CMPB study.
+The offline HTML reporter is included in the `0.11.0` software release; it
+should not be treated as evidence from the submitted CMPB study.
 For the paper's scope and results, see [the CMPB submission record](cmpb_submission.md).
 
-**Install and try it.** Python 3.10+ and a wheel built from the chosen commit suffice for reporting.
-Given a matching wheel and source archive **built from the same source commit** in the current directory:
+**Install and try it.** Python 3.10+ suffices for reporting. Install the published
+`0.11.0` package and download its matching source archive from PyPI for the
+demonstration script. These commands do not require a repository checkout:
 
 ```bash
 python3 -m venv reviewer-env
 source reviewer-env/bin/activate
-python -m pip install ./circyto-0.10.0-py3-none-any.whl
-tar -xzf circyto-0.10.0.tar.gz circyto-0.10.0/examples/qc_report_demo.py
+python -m pip install "circyto==0.11.0"
+python -m pip download --no-deps --no-binary=:all: \
+  --dest reviewer-source "circyto==0.11.0"
+tar -xzf reviewer-source/circyto-0.11.0.tar.gz circyto-0.11.0/examples/qc_report_demo.py
 circyto --help
 circyto doctor
 circyto detectors
-python circyto-0.10.0/examples/qc_report_demo.py --outdir reviewer-demo
+python circyto-0.11.0/examples/qc_report_demo.py --outdir reviewer-demo
 circyto report --workdir reviewer-demo
 ```
 
@@ -27,22 +30,26 @@ Use a new demo directory. The source archive supplies the demonstration script;
 it is not an installed wheel command. Open `reviewer-demo/qc/report.html`:
 **synthetic** 12 cells, 6 candidates, 77 support, 2/12 zero-count cells, 4/6
 recorded host genes. Viewing and regeneration require no network. Package
-installation may download dependencies. To build these feature artifacts from
-a checkout: `python -m pip install build` then `python -m build` (outputs in
-`dist/`). Version 0.10.0 remains unchanged; retain the exact feature commit.
+installation and downloading the source archive require network access.
+The [release record](release_process.md#published-release-record) records the
+immutable source commit and artifact hashes. The historical `v0.10.0` tag
+remains unchanged. Direct Bioconda installation is pending; see the
+[Bioconda guide](bioconda.md) for its status.
 
 **Run real single-end RamDA/scRR.** Use the optional external-tool recipe
-from this checkout or source archive:
+from the source archive downloaded above:
 
 ```bash
-tar -xzf circyto-0.10.0.tar.gz circyto-0.10.0/environment.ramda-se.yml
-micromamba create -f circyto-0.10.0/environment.ramda-se.yml --strict-channel-priority -y
-micromamba run -n circyto-ramda-se python -m pip install ./circyto-0.10.0-py3-none-any.whl
+tar -xzf reviewer-source/circyto-0.11.0.tar.gz circyto-0.11.0/environment.ramda-se.yml
+micromamba create -f circyto-0.11.0/environment.ramda-se.yml --strict-channel-priority -y
+micromamba run -n circyto-ramda-se python -m pip install "circyto==0.11.0"
 micromamba run -n circyto-ramda-se circyto doctor
 ```
 
 Use `micromamba activate circyto-ramda-se` in an initialized micromamba shell
-for the following commands. Supply your real
+for the following commands. Install the external CIRI3 JAR using the
+[detector setup instructions](external_detectors.md#ciri3-installation-for-established-workflows);
+the environment recipe does not supply it. Then supply your real
 per-cell manifest, FASTA and matching GTF as described in
 [the workflow guide](qc_reporting.md#plan-and-run-an-established-workflow):
 

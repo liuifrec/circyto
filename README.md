@@ -6,6 +6,9 @@
   <a href="https://github.com/liuifrec/circyto/releases">
   <img alt="Release" src="https://img.shields.io/github/v/tag/liuifrec/circyto?sort=semver">
   </a>
+  <a href="https://pypi.org/project/circyto/">
+  <img alt="PyPI" src="https://img.shields.io/pypi/v/circyto">
+  </a>
   <a href="https://github.com/liuifrec/circyto/blob/main/LICENSE">
   <img alt="License" src="https://img.shields.io/github/license/liuifrec/circyto?cacheSeconds=3600&v=2">
   </a>
@@ -152,7 +155,12 @@ not normalize it. Open `explorer_report/report.html`. See the
 
 ## Status
 
-**Release preparation:** the source-tree package version is **`0.11.0`**, distinct from the historical annotated `v0.10.0` tag and the frozen manuscript analysis. A version number in source is not proof that PyPI or a GitHub Release has been published. Check [GitHub Releases](https://github.com/liuifrec/circyto/releases) and [the PyPI project](https://pypi.org/project/circyto/) for actual release availability. New releases exclude third-party Java JARs; callers still require external detector installation.
+**Released:** **`0.11.0`** was published on **26 November 2026** on
+[GitHub](https://github.com/liuifrec/circyto/releases/tag/v0.11.0) and
+[PyPI](https://pypi.org/project/circyto/0.11.0/). The release is distinct from the
+historical annotated `v0.10.0` tag and the frozen manuscript analysis.
+[Bioconda packaging](docs/bioconda.md) is pending. Release artifacts exclude
+third-party Java JARs; calling workflows require external detector installation.
 
 - The validated pooled SMART-Seq3 end-to-end path is FASTQs -> demux -> manifest selection -> STAR alignment -> BWA rescue for CIRI3 STAR tuple mode -> CIRI3 detection -> matrix collection -> QC -> `h5ad` export -> circRNA annotation.
 - The validated single-end full-length RamDA/scRR path is FASTQ -> BWA-MEM -> CIRI3 direct SAM -> matrix -> `h5ad`.
@@ -163,7 +171,7 @@ not normalize it. Open `explorer_report/report.html`. See the
 - The experimental SMART-Seq3 workflow has been validated end to end on real E-MTAB-8735 diySpike data.
 - Generic Nanopore cDNA support is experimental interoperability only (alignment/QC/provenance, never circRNA validation); CIRI-long support is a separate optional RCRT/circRNA-enriched workflow.
 - Core detector integrations remain heterogeneous and should still be treated as experimental interfaces rather than a frozen `v1.0` contract.
-- Default CI is now a clean Python 3.12 `pytest -q .` run; external detector integrations are gated and skipped by default.
+- Default CI runs `pytest -q .` on Python 3.10 and 3.12; external detector integrations are gated and skipped by default.
 
 A concise benchmark-oriented summary of validated and exploratory workflow tiers is available in [`docs/validated_workflows_summary.md`](docs/validated_workflows_summary.md).
 
@@ -188,15 +196,40 @@ The [CMPB submission record](docs/cmpb_submission.md) describes what the Novembe
 
 ## Installation
 
-### Install the released package (once available on PyPI)
+### Install from PyPI
+
+Use Python 3.10+ in a fresh environment:
 
 ```bash
+python3 -m venv circyto-env
+source circyto-env/bin/activate
 python -m pip install "circyto[mudata]==0.11.0"
+python -m pip check
 circyto --version
 circyto doctor
 ```
 
-**Not yet published:** this command becomes usable only after the owner completes the tagged release and its separately approved PyPI Trusted Publisher upload. A tag or a merged PR alone does not publish to PyPI. `circyto doctor` also reports optional external tools such as Java/CIRI3; they are not installed by pip.
+The `[mudata]` extra enables optional RNA+circ MuData integration. Install
+`"circyto==0.11.0"` instead for the core package. `circyto doctor` reports
+optional external tools such as Java/CIRI3; they are installed separately.
+
+### Install from Bioconda (pending publication)
+
+Bioconda packaging is being prepared for `0.11.0`. **The following command
+becomes usable only after the recipe is merged, built and published to the
+Bioconda channel.** See the [Bioconda guide](docs/bioconda.md) for submission
+status and a Conda environment plus PyPI installation that works now.
+
+```bash
+conda create -n circyto --override-channels --strict-channel-priority \
+  -c conda-forge -c bioconda circyto=0.11.0
+conda activate circyto
+circyto --version
+circyto doctor
+```
+
+The proposed package installs the core Python dependencies. Add `mudata>=0.3`
+through Conda if you need MuData; detector executables remain separate.
 
 ### Source install (available now)
 
@@ -266,7 +299,7 @@ circyto detectors
 
 What these checks mean:
 
-- `circyto --version` should match the version of the installed source or distribution (currently `0.11.0` on this release-preparation branch).
+- `circyto --version` should match the version of the installed source or distribution (`0.11.0` for the released package above).
 - `circyto doctor` checks Python/runtime setup and external dependencies.
 - `circyto detectors` reports detector readiness and required external tools.
 
@@ -589,6 +622,7 @@ Notes:
 Additional references:
 
 - **Getting started guide**: [docs/getting_started.md](docs/getting_started.md)
+- **Bioconda installation and packaging status**: [docs/bioconda.md](docs/bioconda.md)
 - **Detector catalog**: [docs/detectors.md](docs/detectors.md)
 - **Alignment-first execution details**: [docs/alignment_first_execution.md](docs/alignment_first_execution.md)
 - **CLI contract notes**: [docs/cli_policy.md](docs/cli_policy.md)
@@ -612,10 +646,11 @@ published, a verified bibliographic citation can be added.
 
 ## Distribution and review status
 
-The repository is publicly accessible and contains merged code for import and
-offline reporting, but an up-to-date tagged distribution is **not** implied.
-External-detector redistribution/notice checks and independent biological
-acceptance tests remain distinct from source availability. See the
+Version `0.11.0` is available as a tagged GitHub release and PyPI wheel/source
+distribution. Bioconda availability is tracked separately in the
+[Bioconda guide](docs/bioconda.md). External-detector redistribution/notice
+checks and independent biological acceptance tests remain distinct from
+package publication. See the
 [release-readiness matrix](docs/pre_release_readiness.md) and
 [external CIRI3 acceptance checklist](docs/external_ciri3_acceptance.md).
 The current software feature set must not be equated with the frozen

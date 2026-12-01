@@ -2,7 +2,7 @@
 
 This guide is the canonical “how do I run this without surprises?” workflow reference.
 
-If you only want a minimal smoke test, see the README.
+For a short installation overview, see the [README](../README.md#installation).
 
 ---
 
@@ -10,32 +10,72 @@ If you only want a minimal smoke test, see the README.
 
 Before you start:
 
-- You have **Python 3.10+**
-- You installed `circyto` (`pip install -e .` from the repo)
-- You installed **at least one detector**:
-  - `find-circ3` (recommended for a first run), or
-  - `ciri-full` / `ciri2` (requires Java + bwa + the bundled CIRI-full assets)
-  - `ciri3` (requires Java + a CIRI3 jar, with BWA or STAR depending on alignment mode)
+- You have **Python 3.10+**.
+- You installed `circyto` using one of the methods below.
+- For new circRNA calling, you installed the detector and its external runtimes.
+  The established high-level workflows use CIRI3 with Java and BWA, plus STAR
+  for STAR-based routes. Importing existing results and generating reports do
+  not require a detector.
 
 If your first run fails with `command not found`, skip ahead to **External dependencies**.
 
-For Linux and HPC deployments, prefer the repo-root environment file instead of building the toolchain piecemeal:
+## Install the released package
+
+Version `0.11.0` is available on
+[PyPI](https://pypi.org/project/circyto/0.11.0/). In a POSIX shell:
 
 ```bash
-conda env create -f environment.yml
-conda activate circyto
-pip install -e .
+python3 -m venv circyto-env
+source circyto-env/bin/activate
+python -m pip install "circyto[mudata]==0.11.0"
+python -m pip check
+circyto --version
+circyto doctor
 ```
 
-That environment is the supported runtime baseline for source installs. It targets **Python 3.10** and keeps the solve focused on the Python scientific stack on `conda-forge`: `numpy`, `scipy`, `pandas`, `anndata`, `h5py`, `typer`, `rich`, and `tqdm`.
+Use `"circyto==0.11.0"` for the core package without the optional MuData
+dependency. If you manage environments with Conda, the
+[Bioconda guide](bioconda.md) provides a working Conda-plus-PyPI setup and the
+future direct Bioconda command. **Direct Bioconda installation is pending
+recipe review, build and publication.**
+
+## Source installation
+
+For development or a source checkout on Linux/HPC, use the repo-root
+environment file:
+
+```bash
+git clone https://github.com/liuifrec/circyto.git
+cd circyto
+conda env create -f environment.yml
+conda activate circyto
+python -m pip install -e .
+```
+
+That environment is the supported runtime baseline for source installs. It targets **Python 3.10** and keeps the solve focused on the Python scientific stack on `conda-forge`: `numpy`, `scipy`, `pandas`, `anndata`, `h5py`, `typer`, and `rich`.
 
 It intentionally does **not** include detector executables such as `bwa`, `samtools`, `STAR`, `bowtie2`, `find-circ3`, `perl`, or Java. Install those separately only for the workflows you actually plan to run. This keeps the default environment reproducible across Linux, WSL, and HPC conda installs.
 
 ---
 
-## Quick smoke
+## Check the installation
 
-For a fast installation and workflow check, use:
+These checks work without installing an external detector:
+
+```bash
+circyto --version
+circyto doctor
+circyto import-circ --help
+circyto report --help
+```
+
+Missing optional detector entries in `doctor` do not prevent import/export or
+reporting. For a complete detector-independent report example with a released
+package, see the [reviewer quick guide](reviewer_guide.md).
+
+### Detector smoke test
+
+After configuring the external CIRI3 tools and references, use:
 
 ```bash
 circyto smoke --detector ciri3 --aligner bwa-mem
@@ -95,7 +135,12 @@ circyto detectors
 
 In the default environment, these commands validate the installed Python package and report workflow-specific executables as optional warnings if they are absent.
 
-For bundled CIRI3 direct mode, `circyto doctor` now checks both `java` presence and the detected Java major version. The bundled CIRI3 jar requires **Java >= 12**; **Java 17** is the recommended target.
+For CIRI3 direct mode, `circyto doctor` checks both `java` presence and the
+detected Java major version. The reviewed external CIRI3 JAR requires
+**Java >= 12**; **Java 17** is the recommended target. Java detector binaries
+are excluded from the Python distributions. Follow the
+[external detector installation guide](external_detectors.md) to obtain and
+configure the exact reviewed binary.
 
 If you need a manual spot check:
 
@@ -107,8 +152,8 @@ command -v bowtie2 samtools bwa java
 
 CIRI3 requires all of the following:
 
-- Java 12+ for the bundled jar; Java 17 recommended
-- a CIRI3 jar: either vendored under `tools/CIRI3/` or configured via environment variables
+- Java 12+ for the reviewed external JAR; Java 17 recommended
+- an externally installed CIRI3 JAR, configured with `CIRCYTO_CIRI3_JAR` or `CIRCYTO_CIRI3_HOME`
 - `samtools`: required for alignment handling and inspection
 - `bwa`: required for BWA alignment-first workflows
 - `STAR`: required only for STAR-based workflows
@@ -124,7 +169,7 @@ For STAR alignment-first runs, `circyto` executes STAR in a local Linux temp wor
 
 `CIRCYTO_CIRI3_CMD_TEMPLATE` is also supported when you want explicit template execution instead of the direct `java -jar` path.
 
-Expected vendored layout:
+An optional source-checkout layout for an externally installed JAR is:
 
 ```text
 tools/
@@ -143,7 +188,7 @@ circyto detectors
 Readiness semantics:
 
 - `READY`: circyto found a usable CIRI3 jar and Java, so the direct `java -jar` contract is available.
-- For bundled direct mode, `READY` also requires a detected Java version `>=12`.
+- For the reviewed direct mode, `READY` also requires a detected Java version `>=12`.
 - `NOT READY`: circyto could not find a usable CIRI3 jar or execution path.
 - `PARTIAL`: local CIRI3 assets were detected but the execution contract is incomplete.
 
@@ -189,7 +234,7 @@ circyto run-detector ciri-full \
 
 `ciri-full` layout semantics are important:
 
-- paired-end rows (`r1` + `r2`) use the upstream bundled **CIRI-full Java Pipeline**
+- paired-end rows (`r1` + `r2`) use an externally installed **CIRI-full Java Pipeline**
 - single-end rows (`r1` only) use a bundled **CIRI2-based fallback path**
 - both layouts are normalized to the same per-cell TSV schema for downstream collection
 
