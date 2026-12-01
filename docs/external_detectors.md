@@ -1,30 +1,29 @@
 # External Java detectors
 
-This packaging branch does **not** ship CIRI3 or CIRI-full JARs in wheels or
-sdists. It also excludes the CIRI-full manual whose redistribution permission
-has not been established. Adapters, licensed CIRI2/CIRI-AS Perl source and their
-notices remain packaged. No automatic detector download occurs. The version
-remains 0.10.0; use the exact packaging-branch wheel, not an older same-version
-wheel. Historical wheels and Git source archives are not made compliant by
-these changes.
+The published **circyto 0.11.0** wheel and source distribution do **not** ship
+CIRI3 or CIRI-full JARs. They also exclude the CIRI-full manual whose
+redistribution permission has not been established. Adapters, licensed
+CIRI2/CIRI-AS Perl source and their notices remain packaged. No automatic
+detector download occurs. This boundary also applies to the proposed
+[Bioconda package](bioconda.md), which builds from the same published source
+distribution. Historical releases and repository history are unchanged.
 
 `import-circ` (including native CIRI3 import), AnnData/MuData export and HTML
-reporting require **no Java or detector executable**. Install the reviewed wheel
-in a fresh environment; add `[mudata]` if you need RNA integration:
+reporting require **no Java or detector executable**. Install the released
+package in a fresh environment; add `[mudata]` if you need RNA integration:
 
 ```bash
 python -m venv circ-env
 . circ-env/bin/activate
-python -m pip install '/absolute/path/circyto-0.10.0-py3-none-any.whl[mudata]'
+python -m pip install 'circyto[mudata]==0.11.0'
 python -m pip check
 circyto doctor
 circyto import-circ --help
 ```
 
-The example assumes POSIX shell and Python >=3.10. Use a new environment or
-`--force-reinstall --no-deps` for an existing installation of the same circyto
-version. Record the wheel SHA-256. Ordinary pip upgrades cannot distinguish
-same-version feature wheels. Do not copy a new wheel over an old installed tree.
+The example assumes a POSIX shell and Python >=3.10. Use a new environment to
+avoid stale development installs. The immutable source commit and artifact
+SHA-256 hashes are recorded in the [release record](release_process.md#published-release-record).
 
 ## CIRI3 installation for established workflows
 

@@ -7,7 +7,7 @@ see the [single-cell explorer guide](single_cell_explorer.md). The default
 existing QC and import bundles.
 
 Offline QC reporting was integrated into the repository on 20 November 2026 and
-is included in the v0.11.0 release candidate. It was introduced after the
+is included in the published v0.11.0 release. It was introduced after the
 historical v0.10.0 manuscript software snapshot. The CMPB article submitted on
 20 November 2026 does not claim this synthetic reporting demo as biological evidence. Established
 high-level workflows retain their experimental CLI status. The legacy top-level
@@ -17,8 +17,10 @@ and maintenance burden.
 
 ## Try a report without running an analysis
 
-From this branch's repository root, after installing the package as described
-in the [README](../README.md):
+From a repository checkout, after installing the package as described in the
+[README](../README.md#installation), run the following. For a PyPI or Conda
+environment without a checkout, use the matching source-archive example in
+the [reviewer guide](reviewer_guide.md) instead:
 
 ```bash
 python examples/qc_report_demo.py --outdir work/qc_report_demo
@@ -262,7 +264,7 @@ use its default Chrome sandbox. Font rendering may vary by OS/browser version.
 
 ## Submission positioning
 
-Offline QC reporting is a usability extension in the v0.11.0 release candidate,
+Offline QC reporting is a usability extension in the v0.11.0 release,
 separate from the scientific evaluation in the CMPB submission. Releasing this
 capability must not retroactively change the historical manuscript evidence.
 Do not attribute this report to the existing manuscript baseline, use synthetic
