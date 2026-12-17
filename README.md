@@ -492,6 +492,13 @@ See [`docs/full_length_workflow.md`](docs/full_length_workflow.md) for the full 
 
 ### 4. CircRNA annotation
 
+**Optional source-tree feature.** [Annotate human BSJs with pycircdb](docs/pycircdb.md)
+using `circyto annotate-pycircdb`. The adapter accepts a candidate TSV, H5AD or
+H5MU and writes a new bundle with exact stranded aliases and a separate match
+table for shifted or unstranded evidence. It requires a separate pycircdb
+installation and may download reference tables. The published 0.11.0 package
+predates this command.
+
 Annotate the workflow `circ_qc.tsv` against known circRNA databases. The command shape below is current and verified; the database paths are examples.
 
 ```bash

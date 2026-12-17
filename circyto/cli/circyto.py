@@ -119,7 +119,7 @@ app = typer.Typer(
         "  [ALIGN]  prepare-alignment-cache / plan-alignment-cache / align-manifest / run-detector-from-alignments\n"
         "  [MATRIX] collect-matrix (+ per-detector collectors)\n"
         "  [WORKFLOW] workflow smartseq3-ciri3 / full-length-circrna (experimental)\n"
-        "  [ANNOTATE] annotate-circs\n"
+        "  [ANNOTATE] annotate-circs / annotate-pycircdb\n"
         "  [INTEROP] prepare-scomatic-input, run-scomatic, import-scomatic, merge-scomatic\n"
         "  [INTEROP] export-scomatic-inputs, join-circ-snv-summary\n"
         "  [EXPORT] export-mudata, export-biogenesis\n"
@@ -129,7 +129,9 @@ app = typer.Typer(
     ),
 )
 from circyto.cli.import_circ import import_circ
+from circyto.cli.pycircdb import annotate_pycircdb
 
+app.command("annotate-pycircdb")(annotate_pycircdb)
 app.command("import-circ", rich_help_panel="Start here")(import_circ)
 app.command("report", rich_help_panel="Start here")(report)
 console = Console()
