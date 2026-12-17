@@ -27,7 +27,7 @@ except FileNotFoundError as exc:
 else:
     raise AssertionError('Missing CIRI-full did not fail')
 for command in (['doctor'], ['detectors', '--json'], ['--help'],
-                ['import-circ', '--help'], ['report', '--help'],
+                ['import-circ', '--help'], ['report', '--help'], ['annotate-pycircdb', '--help'],
                 ['workflow', 'full-length-circrna', '--help']):
     result = subprocess.run(['circyto', *command], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

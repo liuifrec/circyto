@@ -97,7 +97,8 @@ def _metadata(frame, index, *, circ=False):
         key = str(key)
         # Exclude inherited cohort summaries: all displayed rates are recomputed for this view.
         allowed = (re.search(r"gene|symbol|alias|annotation|catalog|circatlas|circbase|circsc|uniform_id|match_class|evidence|doi|source$", key, re.I)
-                   or key in {"circ_id", "chrom", "chr", "chromosome", "seqname", "start", "end", "strand",
+                   or key in {"pycircdb_n_exact_databases", "pycircdb_exact_sources", "pycircdb_ambiguous_sources",
+                              "pycircdb_shifted_sources", "pycircdb_database_sources", "circ_id", "chrom", "chr", "chromosome", "seqname", "start", "end", "strand",
                               "genome_build", "assembly", "coordinate_convention", "support_definition", "detector"})
         if allowed and not re.search(r"path|command|file|token|password", key, re.I):
             scalar = _scalar(value)

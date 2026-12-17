@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ---
 ## [Unreleased]
 
+### Added
+
+- Optional `annotate-pycircdb` command for human BSJs in TSV, H5AD or H5MU.
+  It preserves the original features, separates exact and tolerant evidence,
+  and exports searchable IDs for the single-cell explorer.
+
 ## [0.11.0] - Prepared 2026-11-26 (not published yet)
 
 ### Release engineering

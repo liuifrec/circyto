@@ -42,3 +42,6 @@ include docs/single_cell_explorer_validation.md
 include docs/single_cell_explorer_integration.md
 include tests/explorer_headless.py
 recursive-include docs/examples/explorer *.html *.json *.tsv *.txt *.png *.xml
+
+include docs/pycircdb.md
+include examples/validate_pycircdb.py
