@@ -1,9 +1,11 @@
 # CIRI-long compatibility assessment
 
-Status: architecture/source review completed 2026-07-29; optional adapter
-implemented for issue #14 on 2026-07-30. The implementation is covered by
-hermetic tests, but the official demo has not yet been downloaded or run.
-Operational details are in [ciri_long_adapter.md](ciri_long_adapter.md).
+This design review dates from July 2026. The optional adapter is now
+implemented for issue #14. For current execution evidence see the
+[official demo](validation/ciri_long_official_demo.md) and the
+[bounded CRR194209 check](validation/ciri_long_crr194209.md).
+The latter uses a subset of a bulk library and chromosome 12 only.
+Genome-wide validation and single-cell circRNA performance remain open.
 
 ## Decision
 

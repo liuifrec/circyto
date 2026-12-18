@@ -25,8 +25,8 @@ The TSV schema version is `circyto.ciri_long_input.v1`.
 | Field | Requirement |
 | --- | --- |
 | `schema_version` | Exactly `circyto.ciri_long_input.v1`. |
-| `sample_id` | Unique, path-safe identifier. A sample is not assumed to be a cell. |
-| `reads_path` | Raw FASTA/FASTQ, optionally gzip-compressed. |
+| `sample_id` | Unique identifier beginning with a letter or digit. Use letters, digits, underscores and hyphens. Exclude `circ_ID` and `isoform_ID`, which are matrix headers. |
+| `reads_path` | Raw, unwrapped two-line FASTA or four-line FASTQ. Use lowercase `.fa`, `.fasta`, `.fq` or `.fastq` with optional `.gz`. |
 | `sequencing_platform` | Exactly `OXFORD_NANOPORE`. |
 | `molecule_type` | Exactly `cDNA`. |
 | `library_preparation` | Exactly `rolling_circle_reverse_transcription`. |
@@ -47,6 +47,12 @@ circyto ciri-long validate-manifest \
   --manifest ciri_long_manifest.tsv \
   --strict
 ```
+
+Strict mode, planning and calling check the first record and the next record
+boundary. This catches common file mix-ups such as an alignment renamed to
+`.fq.gz`. It cannot verify the chemistry or detect every corrupt record.
+Keep the experimental evidence and verify the full source checksum separately.
+The manifest must have unique column names and rectangular rows.
 
 ## Readiness
 
@@ -109,6 +115,25 @@ circyto ciri-long import \
 All external commands use subprocess argument arrays with `shell=False`.
 Provenance includes the exact argv and an escaped display-only rendering.
 
+### Before collapsing
+
+Use the call manifest and its per-sample `provenance.json` files in place.
+The adapter checks the RCRT decision, execution status, sample and source
+identifiers, reference identity and FASTA SHA-256. A planned call can feed
+a collapse plan only. Executing collapse requires completed calls. A hand-written
+list of arbitrary FASTA or alignment paths is insufficient. These checks
+detect accidental mix-ups and assume trusted local provenance.
+
+CIRI-long 1.1.0 opens a sibling `SAMPLE.low_confidence.fa` implicitly and
+splits the candidate filename at the first dot. This is why sample IDs cannot
+contain dots. Both FASTA paths and checksums must match the call. The adapter
+also checks for duplicate retained candidate read IDs across both files and
+all samples. The detector uses these IDs as global keys and could otherwise
+overwrite assignments. Use unique read IDs before calling.
+
+Use an empty collapse directory or resume an unexecuted plan. CIRI-long can
+silently reuse previous cluster and splice-site files in a populated directory.
+
 ## Outputs
 
 ```text
@@ -156,6 +181,12 @@ validated `circ` modality.
 | `cohort.expression` | `circRNA_expression.tsv` | Long-form circRNA, sample and support values plus the original value. |
 | `cohort.isoforms` | `circRNA_isoform_usage.tsv` | Long-form isoform, parent circRNA, sample and usage. Usage is not reinterpreted as an absolute count. |
 | `cohort.reads` | `circRNA_read_assignments.tsv` | Every official column, source cohort and an exact JSON representation of the original row. |
+
+Import checks coordinates, matrix headers, row widths, nonnegative integer
+support, usage fractions, and feature and sample identities across the four
+input files before writing any tables. A sample without isoform evidence
+can be absent from the usage matrix. Header-only matrices are valid for
+empty results.
 
 BSJ-level and isoform-level records remain separate. Bulk sample identifiers
 are never relabelled as cell identifiers.
@@ -233,3 +264,9 @@ python scripts/run_ciri_long_official_demo.py \
 
 The archive is downloaded on demand and is never redistributed by circyto.
 CRR194209 is not downloaded by this script.
+
+## Real bulk library
+
+The [CRR194209 validation](validation/ciri_long_crr194209.md) explains how to
+prepare a checksum-verified local subset after the official demo passes.
+The preparation script performs no downloads and runs no detectors.
