@@ -13,7 +13,6 @@ from circyto.pipeline.ciri_long_adapter import (
     run_ciri_long_collapse_stage,
 )
 
-
 ciri_long_app = typer.Typer(
     add_completion=False,
     help=(
@@ -32,7 +31,7 @@ def doctor_command(
     ciri_long: str = typer.Option("CIRI-long", "--ciri-long"),
     bwa: str = typer.Option("bwa", "--bwa"),
     reference: Path | None = typer.Option(
-        None, "--reference", dir_okay=False, help="Reference FASTA to check and index."
+        None, "--reference", dir_okay=False, help="Reference FASTA whose BWA index should be checked."
     ),
     gtf: Path | None = typer.Option(
         None, "--gtf", dir_okay=False, help="Optional GTF annotation."
@@ -61,7 +60,7 @@ def doctor_command(
 def validate_manifest_command(
     manifest: Path = typer.Option(..., "--manifest", exists=True, dir_okay=False),
     strict: bool = typer.Option(
-        False, "--strict", help="Require every raw read path to exist."
+        False, "--strict", help="Check that each raw file exists and starts with a compatible read."
     ),
 ) -> None:
     """Validate the versioned RCRT/circRNA-enriched input manifest."""

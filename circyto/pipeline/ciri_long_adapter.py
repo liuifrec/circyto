@@ -8,9 +8,12 @@ import shlex
 import shutil
 import subprocess
 import time
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from itertools import pairwise
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 from circyto import __version__
 from circyto.manifest.ciri_long import (
@@ -19,9 +22,9 @@ from circyto.manifest.ciri_long import (
     CIRI_LONG_SCHEMA_VERSION,
     CiriLongManifestRow,
     read_ciri_long_manifest_tsv,
+    validate_ciri_long_sample_id,
 )
 from circyto.pipeline.workflow_reporting import utc_now_iso, write_json
-
 
 BWA_INDEX_SUFFIXES = (".amb", ".ann", ".bwt", ".pac", ".sa")
 OFFICIAL_COORDINATE_SYSTEM = "CIRI-long/CIRI-series 1-based closed"
@@ -150,14 +153,6 @@ def _resolve_executable(value: str, *, label: str) -> str:
     return str(Path(resolved).resolve())
 
 
-def _first_nonempty_line(text: str) -> str:
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped:
-            return stripped
-    return "unknown"
-
-
 def detect_ciri_long_version(executable: str) -> ToolVersion:
     resolved = _resolve_executable(executable, label="CIRI-long")
     result = subprocess.run(
@@ -175,10 +170,12 @@ def detect_ciri_long_version(executable: str) -> ToolVersion:
             f"`{resolved} --version` failed with exit code {result.returncode}: "
             f"{output or 'no output'}"
         )
-    line = _first_nonempty_line(output)
-    match = re.search(r"(?i)(?:CIRI-long\s*)?(?:version\s*)?v?(\d+(?:\.\d+)+(?:[-+._A-Za-z0-9]*)?)", line)
-    version = match.group(1) if match else line
-    return ToolVersion(resolved, version, output)
+    match = re.search(
+        r"(?im)^CIRI-long\s+(?:version\s+)?v?(\d+\.\d+\S*)", output
+    )
+    if not match:
+        raise RuntimeError(f"Unable to determine CIRI-long version from {resolved}")
+    return ToolVersion(resolved, match.group(1), output)
 
 
 def detect_bwa_version(executable: str) -> ToolVersion:
@@ -193,14 +190,10 @@ def detect_bwa_version(executable: str) -> ToolVersion:
     output = "\n".join(
         part.strip() for part in (result.stdout, result.stderr) if part and part.strip()
     )
-    match = re.search(r"(?im)^\s*Version:\s*([^\s]+)", output)
-    if match:
-        version = match.group(1)
-    else:
-        version = _first_nonempty_line(output)
-    if version == "unknown":
+    match = re.search(r"(?im)^\s*Version:\s*(\d+\.\d+\S*)", output)
+    if not match:
         raise RuntimeError(f"Unable to determine BWA version from {resolved}")
-    return ToolVersion(resolved, version, output)
+    return ToolVersion(resolved, match.group(1), output)
 
 
 def bwa_index_paths(reference_fasta: Path) -> list[Path]:
@@ -236,9 +229,13 @@ def check_ciri_long_readiness(
             errors.append(f"Reference FASTA not found: {reference_fasta}")
         else:
             reference = _file_identity(reference_fasta)
+            if not reference["bytes"]:
+                errors.append(f"Empty reference FASTA: {reference_fasta}")
             for path in bwa_index_paths(reference_fasta):
                 if path.is_file():
                     index_assets.append(_file_identity(path))
+                    if not index_assets[-1]["bytes"]:
+                        errors.append(f"Empty BWA reference index asset: {path}")
                 else:
                     errors.append(f"Missing BWA reference index asset: {path}")
 
@@ -514,6 +511,7 @@ def run_ciri_long_call_stage(
             )
 
     call_rows: list[dict[str, str]] = []
+    manifest_identity = _file_identity(manifest_path)
     stage_started = utc_now_iso()
     for row in rows:
         sample_dir = call_root / row.sample_id
@@ -526,6 +524,7 @@ def run_ciri_long_call_stage(
                 )
         sample_dir.mkdir(parents=True, exist_ok=True)
         reads_path = Path(row.reads_path)
+        input_reads = _file_identity(reads_path)
         argv = build_ciri_long_call_argv(
             executable=ciri_executable,
             reads_path=reads_path,
@@ -575,9 +574,13 @@ def run_ciri_long_call_stage(
                 "sample_id": row.sample_id,
                 "source_accession": row.source_accession,
                 "dataset_id": row.dataset_id,
-                "input_reads": _file_identity(reads_path),
+                "input_reads": input_reads,
                 "manifest_schema_version": row.schema_version,
                 "manifest_path": str(manifest_path.resolve()),
+                "input_manifest": manifest_identity,
+                "protocol_evidence": (row.extra or {}).get("protocol_evidence"),
+                "observation_unit": (row.extra or {}).get("observation_unit"),
+                "subset": (row.extra or {}).get("subset"),
                 "official_output_files": _output_artifacts(official_outputs),
                 "wrapper_stdout_log": str(wrapper_stdout.resolve()),
                 "wrapper_stderr_log": str(wrapper_stderr.resolve()),
@@ -640,22 +643,24 @@ def run_ciri_long_call_stage(
     return summary
 
 
-def _read_call_manifest(
-    path: Path,
-    *,
-    validate_files: bool,
-) -> list[dict[str, str]]:
+def _read_call_manifest(path: Path) -> list[dict[str, str]]:
     if not path.is_file():
         raise FileNotFoundError(f"CIRI-long call manifest not found: {path}")
     required = {
         "sample_id",
         "candidate_fasta",
+        "low_confidence_fasta",
+        "provenance",
+        "status",
+        "source_accession",
+        "dataset_id",
         "reference_id",
         "reference_build",
     }
     rows: list[dict[str, str]] = []
     with path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
+        _check_ciri_long_header(path, list(reader.fieldnames or []))
         missing = sorted(required - set(reader.fieldnames or []))
         if missing:
             raise ValueError(
@@ -664,31 +669,138 @@ def _read_call_manifest(
             )
         seen: set[str] = set()
         for line_number, raw in enumerate(reader, start=2):
-            row = {str(key): (value or "").strip() for key, value in raw.items()}
+            if None in raw or None in raw.values():
+                raise ValueError(f"{path}:{line_number}: malformed call manifest row")
+            row = {key: value.strip() for key, value in raw.items()}
+            if not row["reference_id"] or not row["reference_build"]:
+                raise ValueError(f"{path}:{line_number}: missing reference identity")
+            if not row["source_accession"] and not row["dataset_id"]:
+                raise ValueError(f"{path}:{line_number}: missing sample source")
             sample_id = row["sample_id"]
-            _validate_prefix(sample_id, label="sample_id")
+            validate_ciri_long_sample_id(sample_id, prefix=f"{path}:{line_number}")
             if sample_id in seen:
                 raise ValueError(
                     f"{path}:{line_number}: duplicate sample_id={sample_id!r}"
                 )
             seen.add(sample_id)
-            candidate = Path(row["candidate_fasta"]).expanduser()
-            if not candidate.is_absolute():
-                candidate = (path.parent / candidate).resolve()
+            for key in ("candidate_fasta", "low_confidence_fasta", "provenance"):
+                if not row[key]:
+                    raise ValueError(f"{path}:{line_number}: empty {key}")
+                row[key] = str((path.parent / Path(row[key]).expanduser()).resolve())
+            candidate = Path(row["candidate_fasta"])
             if re.search(r"\s", str(candidate)):
                 raise ValueError(
                     "CIRI-long collapse sample-list paths cannot contain whitespace: "
                     f"{candidate}"
                 )
-            if validate_files and not candidate.is_file():
-                raise FileNotFoundError(
-                    f"{path}:{line_number}: candidate_fasta not found: {candidate}"
-                )
-            row["candidate_fasta"] = str(candidate)
+            # CIRI-long opens this sibling implicitly, regardless of the TSV.
+            if candidate.name != f"{sample_id}.cand_circ.fa" or Path(
+                row["low_confidence_fasta"]
+            ) != candidate.with_name(f"{sample_id}.low_confidence.fa"):
+                raise ValueError(f"{path}:{line_number}: expected paired CIRI-long FASTAs")
             rows.append(row)
     if not rows:
         raise ValueError(f"CIRI-long call manifest contains 0 rows: {path}")
     return rows
+
+
+def _check_candidate_ids(path: Path, seen: set[str]) -> None:
+    """Mirror CIRI-long 1.1.0 load_cand_circ's cohort-wide read key."""
+    with path.open(encoding="utf-8") as handle:
+        for record, header in enumerate(handle, start=1):
+            fields = header.rstrip().lstrip(">").split("\t")
+            if not (
+                header.startswith(">")
+                and len(fields) == 7
+                and fields[0]
+                and handle.readline().strip()
+            ):
+                raise ValueError(f"{path}: malformed CIRI-long candidate {record}")
+            try:
+                clip = int(fields[5].split("|")[1].split("-")[0])
+            except (IndexError, ValueError) as exc:
+                raise ValueError(f"{path}: invalid candidate clipping at {record}") from exc
+            if clip > 20:
+                continue  # Upstream discards this record before indexing by read ID.
+            if fields[0] in seen:
+                raise ValueError(
+                    f"{path}: duplicate candidate read ID at record {record}. "
+                    "Use distinct read IDs across all samples before running call."
+                )
+            seen.add(fields[0])
+
+
+def _verify_call_inputs(
+    rows: Sequence[dict[str, str]], *, reference_sha256: str, execute: bool
+) -> list[dict[str, Any]]:
+    """Bind each pair of collapse inputs to the corresponding RCRT call."""
+    samples: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in rows:
+        sidecar = Path(row["provenance"])
+        call = json.loads(sidecar.read_text(encoding="utf-8"))
+        completed = row["status"] == "completed"
+        if not completed and (execute or row["status"] != "planned"):
+            raise ValueError(f"{sidecar}: collapse requires a completed call")
+        expected = {
+            "schema_version": "circyto.ciri_long_provenance.v1",
+            "manifest_schema_version": CIRI_LONG_SCHEMA_VERSION,
+            "workflow_type": "ciri_long_rcrt_adapter",
+            "stage": "call",
+            "status": row["status"],
+            "returncode": 0 if completed else None,
+            "sample_id": row["sample_id"],
+            "source_accession": row["source_accession"],
+            "dataset_id": row["dataset_id"],
+        }
+        if (
+            not isinstance(call, dict)
+            or call.get("executed") is not completed
+            or any(call.get(key, ...) != value for key, value in expected.items())
+        ):
+            raise ValueError(f"{sidecar}: inconsistent call provenance")
+        gate = call.get("chemistry_gate")
+        if (
+            not isinstance(gate, dict)
+            or gate.get("decision") != CHEMISTRY_GATE_DECISION
+            or gate.get("required_library_preparation") != CIRI_LONG_LIBRARY_PREPARATION
+            or gate.get("circRNA_enrichment_required") is not True
+            or gate.get("biological_interpretation_boundary")
+            != CIRI_LONG_INTERPRETATION_BOUNDARY
+        ):
+            raise ValueError(f"{sidecar}: missing or inconsistent RCRT chemistry gate")
+        reference = call.get("reference")
+        if (
+            not isinstance(reference, dict)
+            or reference.get("sha256") != reference_sha256
+            or reference.get("reference_id") != row["reference_id"]
+            or reference.get("reference_build") != row["reference_build"]
+        ):
+            raise ValueError(f"{sidecar}: call and collapse reference mismatch")
+        sample: dict[str, Any] = {
+            key: row[key] for key in ("sample_id", "source_accession", "dataset_id")
+        }
+        sample["call_provenance"] = _file_identity(sidecar)
+        outputs = call.get("official_output_files")
+        for key in ("candidate_fasta", "low_confidence_fasta"):
+            path = Path(row[key])
+            recorded = outputs.get(key) if isinstance(outputs, dict) else None
+            if (
+                not isinstance(recorded, dict)
+                or recorded.get("path") != str(path)
+                or recorded.get("exists") is not completed
+            ):
+                raise ValueError(f"{sidecar}: inconsistent {key} path or status")
+            sample[key] = str(path)
+            sample[f"{key}_sha256"] = None
+            if completed:
+                digest = sha256_file(path)
+                if digest != recorded.get("sha256"):
+                    raise ValueError(f"{sidecar}: {key} checksum mismatch")
+                _check_candidate_ids(path, seen)
+                sample[f"{key}_sha256"] = digest
+        samples.append(sample)
+    return samples
 
 
 def run_ciri_long_collapse_stage(
@@ -705,7 +817,7 @@ def run_ciri_long_collapse_stage(
     execute: bool = False,
 ) -> dict[str, Any]:
     _validate_prefix(prefix, label="cohort prefix")
-    call_rows = _read_call_manifest(call_manifest_path, validate_files=execute)
+    call_rows = _read_call_manifest(call_manifest_path)
     identities = {
         (row["reference_id"], row["reference_build"]) for row in call_rows
     }
@@ -726,14 +838,17 @@ def run_ciri_long_collapse_stage(
         raise RuntimeError(
             "CIRI-long readiness failed:\n- " + "\n- ".join(readiness["errors"])
         )
+    source_samples = _verify_call_inputs(
+        call_rows, reference_sha256=readiness["reference"]["sha256"], execute=execute
+    )
     root = outdir / "ciri_long"
     collapse_dir = root / "collapse"
     collapse_dir.mkdir(parents=True, exist_ok=True)
     provenance_path = collapse_dir / "provenance.json"
     summary_path = collapse_dir / "collapse_summary.json"
     resume_planned = False
-    if provenance_path.exists():
-        if execute and summary_path.is_file():
+    if any(collapse_dir.iterdir()):
+        if execute and provenance_path.is_file() and summary_path.is_file():
             previous = json.loads(summary_path.read_text(encoding="utf-8"))
             resume_planned = (
                 previous.get("status") == "planned"
@@ -741,9 +856,9 @@ def run_ciri_long_collapse_stage(
             )
         existing = {item.name for item in collapse_dir.iterdir()}
         allowed = {"calls.list", "provenance.json", "collapse_summary.json"}
-        if not (resume_planned and existing <= allowed):
+        if not (resume_planned and existing == allowed):
             raise FileExistsError(
-                f"CIRI-long collapse output already exists: {provenance_path}"
+                f"CIRI-long collapse output already exists: {collapse_dir}"
             )
     calls_list = collapse_dir / "calls.list"
     calls_list.write_text(
@@ -804,18 +919,7 @@ def run_ciri_long_collapse_stage(
             "cohort_prefix": prefix,
             "call_manifest": _file_identity(call_manifest_path),
             "calls_list": _file_identity(calls_list),
-            "source_samples": [
-                {
-                    "sample_id": row["sample_id"],
-                    "candidate_fasta": row["candidate_fasta"],
-                    "candidate_fasta_sha256": (
-                        sha256_file(Path(row["candidate_fasta"]))
-                        if Path(row["candidate_fasta"]).is_file()
-                        else None
-                    ),
-                }
-                for row in call_rows
-            ],
+            "source_samples": source_samples,
             "official_output_files": _output_artifacts(outputs),
             "wrapper_stdout_log": str(stdout_log.resolve()),
             "wrapper_stderr_log": str(stderr_log.resolve()),
@@ -907,7 +1011,7 @@ def parse_ciri_long_info(
     seen_circs: set[str] = set()
     with path.open("r", encoding="utf-8", newline="") as handle:
         for line_number, line in enumerate(handle, start=1):
-            stripped = line.rstrip("\n")
+            stripped = line.rstrip("\r\n")
             if not stripped:
                 continue
             fields = stripped.split("\t")
@@ -929,6 +1033,8 @@ def parse_ciri_long_info(
                     f"{original_start}>{original_end}"
                 )
             attributes = parse_ciri_long_attributes(attr_text)
+            if len(attributes) != len(_ATTRIBUTE.findall(attr_text)):
+                raise ValueError(f"{path}:{line_number}: duplicate .info attribute")
             circ_id = attributes.get("circ_id", "").strip()
             if not circ_id:
                 raise ValueError(
@@ -938,6 +1044,11 @@ def parse_ciri_long_info(
                 raise ValueError(
                     f"{path}:{line_number}: duplicate circ_id={circ_id!r}"
                 )
+            if not chrom or circ_id != f"{chrom}:{original_start}-{original_end}":
+                raise ValueError(f"{path}:{line_number}: circ_id disagrees with BSJ coordinates")
+            if strand not in {"+", "-", ".", "None"}:
+                raise ValueError(f"{path}:{line_number}: invalid strand {strand!r}")
+            _validate_ciri_long_value(score, usage=False, location=f"{path}:{line_number}")
             seen_circs.add(circ_id)
             bsj_rows.append(
                 {
@@ -970,17 +1081,22 @@ def parse_ciri_long_info(
                     "original_info_line": stripped,
                 }
             )
-            structures = [
-                item.strip()
-                for item in attributes.get("isoform", "").split("|")
-                if item.strip()
-            ]
+            raw_isoforms = attributes.get("isoform", "")
+            structures = [s.strip() for s in raw_isoforms.split("|")] if raw_isoforms else []
+            if "" in structures or len(set(structures)) != len(structures):
+                raise ValueError(f"{path}:{line_number}: empty or duplicate isoform")
             for ordinal, structure in enumerate(structures, start=1):
                 blocks, transcript_length = _normalize_isoform_structure(
                     structure,
                     path=path,
                     line_number=line_number,
                 )
+                if (
+                    blocks[0][0] < original_start - 1
+                    or blocks[-1][1] > original_end
+                    or any(a[1] > b[0] for a, b in pairwise(blocks))
+                ):
+                    raise ValueError(f"{path}:{line_number}: inconsistent exon blocks for {circ_id}")
                 isoform_rows.append(
                     {
                         "schema_version": ISOFORM_SCHEMA_VERSION,
@@ -1010,6 +1126,25 @@ def parse_ciri_long_info(
     return bsj_rows, isoform_rows
 
 
+def _validate_ciri_long_value(value: str, *, usage: bool, location: str) -> None:
+    # pandas may render counts as 2.0. Validate without rounding or changing the text.
+    try:
+        number = Decimal(value)
+    except InvalidOperation as exc:
+        raise ValueError(f"{location}: non-numeric value {value!r}") from exc
+    if (
+        "_" in value or not number.is_finite() or number < 0
+        or (number > 1 if usage else number != number.to_integral_value())
+    ):
+        kind = "isoform usage in [0, 1]" if usage else "nonnegative integer support"
+        raise ValueError(f"{location}: expected {kind}, got {value!r}")
+
+
+def _check_ciri_long_header(path: Path, header: list[str]) -> None:
+    if len(header) != len(set(header)) or any(not h or h.strip() != h for h in header):
+        raise ValueError(f"{path}: empty, padded or duplicate header")
+
+
 def _read_matrix_long(
     path: Path,
     *,
@@ -1023,30 +1158,31 @@ def _read_matrix_long(
     with path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         header = list(reader.fieldnames or [])
+        _check_ciri_long_header(path, header)
         if id_column not in header:
             raise ValueError(
                 f"{path}: expected identifier column {id_column!r}; found {header}"
             )
         samples = [column for column in header if column != id_column]
-        if not samples:
-            return []
+        seen: set[str] = set()
         for line_number, raw in enumerate(reader, start=2):
+            if not samples or None in raw or None in raw.values():
+                raise ValueError(f"{path}:{line_number}: invalid matrix row width")
             feature_id = (raw.get(id_column) or "").strip()
             if not feature_id:
                 raise ValueError(f"{path}:{line_number}: empty {id_column}")
+            if feature_id in seen:
+                raise ValueError(f"{path}:{line_number}: duplicate {id_column} {feature_id!r}")
+            seen.add(feature_id)
             for sample_id in samples:
-                value = (raw.get(sample_id) or "").strip()
+                value = raw[sample_id].strip()
                 if value == "":
                     raise ValueError(
                         f"{path}:{line_number}: missing value for sample {sample_id!r}"
                     )
-                try:
-                    float(value)
-                except ValueError as exc:
-                    raise ValueError(
-                        f"{path}:{line_number}: non-numeric value {value!r} "
-                        f"for sample {sample_id!r}"
-                    ) from exc
+                _validate_ciri_long_value(
+                    value, usage=include_parent, location=f"{path}:{line_number}: sample {sample_id!r}"
+                )
                 item = {
                     "schema_version": schema_version,
                     (
@@ -1057,7 +1193,7 @@ def _read_matrix_long(
                     "sample_id": sample_id,
                     value_name: value,
                     "source_cohort": cohort,
-                    "original_value": value,
+                    "original_value": raw[sample_id],
                 }
                 if include_parent:
                     item["parent_circRNA_id"] = feature_id.split("|", 1)[0]
@@ -1103,6 +1239,9 @@ def parse_ciri_long_read_assignments(
     with path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         official_columns = list(reader.fieldnames or [])
+        _check_ciri_long_header(path, official_columns)
+        if {"schema_version", "source_cohort", "original_row_json"}.intersection(official_columns):
+            raise ValueError(f"{path}: read columns conflict with normalized fields")
         required = {"read_id", "circ_id", "sample"}
         missing = sorted(required - set(official_columns))
         if missing:
@@ -1111,10 +1250,18 @@ def parse_ciri_long_read_assignments(
                 + ", ".join(missing)
             )
         rows: list[dict[str, str]] = []
+        seen: set[tuple[str, str]] = set()
         for line_number, raw in enumerate(reader, start=2):
-            item = {column: (raw.get(column) or "") for column in official_columns}
-            if not item["read_id"].strip():
-                raise ValueError(f"{path}:{line_number}: empty read_id")
+            if None in raw or None in raw.values():
+                raise ValueError(f"{path}:{line_number}: invalid read row width")
+            item = dict(raw)
+            for key in required:
+                if not item[key] or item[key] != item[key].strip():
+                    raise ValueError(f"{path}:{line_number}: empty or padded {key}")
+            identity = (item["sample"], item["read_id"])
+            if identity in seen:
+                raise ValueError(f"{path}:{line_number}: duplicate read assignment {identity!r}")
+            seen.add(identity)
             original = dict(item)
             item.update(
                 {
@@ -1178,6 +1325,20 @@ def normalize_ciri_long_outputs(
     read_columns, read_rows = parse_ciri_long_read_assignments(
         source_paths["reads"], cohort=prefix
     )
+
+    # Only samples contributing isoform reads appear in the usage matrix.
+    # CIRI-long also emits header-only matrices when no calls survive collapse.
+    bsjs = {row["circRNA_id"] for row in bsj_rows}
+    samples = {row["sample_id"] for row in expression_rows}
+    if {row["circRNA_id"] for row in expression_rows} != bsjs:
+        raise ValueError(f"{prefix}: expression circ_IDs disagree with .info")
+    if {row["isoform_id"] for row in usage_rows} != {row["isoform_id"] for row in isoform_rows}:
+        raise ValueError(f"{prefix}: isoform_IDs disagree with .info")
+    if any(row["sample_id"] not in samples for row in usage_rows):
+        raise ValueError(f"{prefix}: unknown sample in .isoforms")
+    for row in read_rows:
+        if row["circ_id"] not in bsjs or row["sample"] not in samples:
+            raise ValueError(f"{prefix}: unknown circ_id or sample for read {row['read_id']!r}")
 
     normalized_dir = outdir / "ciri_long" / "normalized"
     normalized_dir.mkdir(parents=True, exist_ok=True)

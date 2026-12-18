@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import csv
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -21,7 +20,6 @@ from circyto.pipeline.ciri_long_adapter import (
     run_ciri_long_collapse_stage,
     sha256_file,
 )
-
 
 FIXTURES = Path(__file__).parents[1] / "testdata" / "ciri_long"
 
@@ -95,8 +93,10 @@ prefix = args[args.index("-p") + 1]
 outdir.mkdir(parents=True, exist_ok=True)
 (outdir / "tmp").mkdir(exist_ok=True)
 if stage == "call":
-    (outdir / f"{prefix}.cand_circ.fa").write_text(">candidate\\nACGT\\n", encoding="utf-8")
-    (outdir / f"{prefix}.low_confidence.fa").write_text(">low\\nACGT\\n", encoding="utf-8")
+    for suffix in ("cand_circ", "low_confidence"):
+        name = f"{prefix}_{suffix}"
+        header = f">{name}\\tchr1:1-4\\t+\\t1-4|4\\tAG-GT|1-0\\t1|0-4\\t0-4"
+        (outdir / f"{prefix}.{suffix}.fa").write_text(header + "\\nACGT\\n", encoding="utf-8")
     (outdir / f"{prefix}.json").write_text("{}\\n", encoding="utf-8")
     (outdir / f"{prefix}.log").write_text("call complete\\n", encoding="utf-8")
     (outdir / "tmp" / f"{prefix}.ccs.fa").write_text(">ccs\\nACGT\\n", encoding="utf-8")
@@ -198,6 +198,8 @@ def test_call_and_collapse_are_distinct_shell_free_stages(
             "accepted_rcrt_circrna_enriched_cdna"
         )
         assert provenance["input_reads"]["sha256"]
+        assert provenance["input_manifest"]["sha256"] == sha256_file(manifest)
+        assert provenance["protocol_evidence"] == "synthetic RCRT fixture"
         assert len(provenance["bwa_index_assets"]) == 5
         assert provenance["reference"]["reference_id"] == "synthetic_reference"
         assert provenance["reference"]["reference_build"] == "synthetic_v1"
@@ -235,6 +237,9 @@ def test_call_and_collapse_are_distinct_shell_free_stages(
     assert len(collapse_provenance["source_samples"]) == 2
     assert all(
         item["candidate_fasta_sha256"]
+        and item["low_confidence_fasta_sha256"]
+        and item["call_provenance"]["sha256"]
+        and item["source_accession"] == f"SYNTHETIC_{item['sample_id']}"
         for item in collapse_provenance["source_samples"]
     )
 
@@ -378,3 +383,92 @@ def test_normalizer_rejects_malformed_coordinates(tmp_path: Path) -> None:
             outdir=tmp_path / "work",
             prefix="cohort",
         )
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ("alignment", "paired CIRI-long FASTAs"),
+        ("candidate_fasta", "candidate_fasta checksum"),
+        ("low_confidence_fasta", "low_confidence_fasta checksum"),
+        ("wrong_source", "inconsistent call provenance"),
+        ("failed", "requires a completed call"),
+        ("planned", "requires a completed call"),
+        ("gate", "RCRT chemistry gate"),
+        ("reference", "reference mismatch"),
+        ("stale", "output already exists"),
+        ("shared_id", "duplicate candidate read ID"),
+        ("partial_id", "duplicate candidate read ID"),
+        ("missing", "No such file"),
+    ],
+)
+def test_collapse_rejects_unverified_inputs_before_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, error: str
+) -> None:
+    reference, gtf = _write_reference_and_index(tmp_path)
+    manifest = _write_manifest(tmp_path, ["sampleA", "sampleB"])
+    tool, bwa, commands = _install_fake_tools(tmp_path)
+    monkeypatch.setenv("FAKE_CIRI_COMMAND_LOG", str(commands))
+    work = tmp_path / "work"
+    options = {
+        "reference_fasta": reference,
+        "gtf": gtf,
+        "outdir": work,
+        "ciri_long": str(tool),
+        "bwa": str(bwa),
+    }
+    call = run_ciri_long_call_stage(
+        manifest_path=manifest, execute=change != "planned", **options
+    )
+    path = Path(call["call_manifest"])
+    first, second = _read_tsv(path)
+    if change == "planned":
+        plan = run_ciri_long_collapse_stage(call_manifest_path=path, **options)
+        assert plan["status"] == "planned"
+    elif change in ("candidate_fasta", "low_confidence_fasta"):
+        Path(first[change]).write_bytes(b"changed")
+    elif change == "missing":
+        Path(first["low_confidence_fasta"]).unlink()
+    elif change == "alignment":
+        path.write_text(path.read_text().replace("sampleA.cand_circ.fa", "generic.bam"))
+    elif change == "failed":
+        path.write_text(path.read_text().replace("completed", "failed"))
+    elif change == "wrong_source":
+        path.write_text(path.read_text().replace("SYNTHETIC_sampleA", "other_source"))
+    elif change == "gate":
+        sidecar = Path(first["provenance"])
+        record = json.loads(sidecar.read_text())
+        del record["chemistry_gate"]
+        sidecar.write_text(json.dumps(record))
+    elif change == "reference":
+        reference.write_text(">chr1\nCGTA\n")
+    elif change == "stale":
+        stale = work / "ciri_long/collapse/tmp/cohort.corrected.pkl"
+        stale.parent.mkdir(parents=True)
+        stale.write_bytes(b"old results")
+    else:
+        # Model two call outputs with identical read IDs and matching checksums.
+        key = "candidate_fasta" if change == "shared_id" else "low_confidence_fasta"
+        target = Path(second[key])
+        target.write_bytes(Path(first["candidate_fasta"]).read_bytes())
+        sidecar = Path(second["provenance"])
+        record = json.loads(sidecar.read_text())
+        record["official_output_files"][key]["sha256"] = sha256_file(target)
+        sidecar.write_text(json.dumps(record))
+    with pytest.raises((ValueError, FileExistsError, FileNotFoundError), match=error):
+        run_ciri_long_collapse_stage(call_manifest_path=path, execute=True, **options)
+    if commands.exists():
+        assert all(json.loads(line)[0] == "call" for line in commands.read_text().splitlines())
+
+
+def test_readiness_rejects_empty_index_and_unrelated_tools(tmp_path: Path) -> None:
+    reference, _ = _write_reference_and_index(tmp_path)
+    tool, bwa, _ = _install_fake_tools(tmp_path)
+    Path(f"{reference}.sa").write_bytes(b"")
+    tool.write_text("#!/bin/sh\nexit 0\n")
+    bwa.write_text("#!/bin/sh\necho 'other program 1.2.3'\n")
+    report = check_ciri_long_readiness(
+        ciri_long=str(tool), bwa=str(bwa), reference_fasta=reference
+    )
+    assert not report["ok"]
+    assert len(report["errors"]) == 3

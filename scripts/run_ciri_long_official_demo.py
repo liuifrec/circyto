@@ -2,7 +2,7 @@
 """Opt-in CIRI-long official-demo smoke runner.
 
 The demo is fetched from its official GitHub release on demand and is never
-redistributed with circyto. Default tests exercise only ``--dry-run``.
+redistributed with circyto. Default tests use no network or external detector.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import hashlib
 import json
 import shutil
 import subprocess
-import sys
 import tarfile
 import urllib.request
 from pathlib import Path
@@ -28,7 +27,6 @@ from circyto.pipeline.ciri_long_adapter import (
     run_ciri_long_collapse_stage,
 )
 from circyto.pipeline.workflow_reporting import utc_now_iso
-
 
 RELEASE_TAG = "v0.6-alpha"
 ASSET_NAME = "CIRI-long_test_data.tar.gz"
@@ -154,16 +152,20 @@ def _safe_extract(archive: Path, destination: Path) -> Path:
     root = destination.resolve()
     with tarfile.open(archive, mode="r:gz") as handle:
         for member in handle.getmembers():
-            if member.issym() or member.islnk():
+            if not (member.isfile() or member.isdir()):
                 raise RuntimeError(
-                    f"Refusing link in official demo archive: {member.name}"
+                    f"Refusing non-regular member in official demo archive: {member.name}"
                 )
             target = (destination / member.name).resolve()
             if target != root and root not in target.parents:
                 raise RuntimeError(
                     f"Refusing unsafe path in official demo archive: {member.name}"
                 )
-        handle.extractall(destination)
+        # tarfile backported extraction filters to patched Python 3.10 releases.
+        if hasattr(tarfile, "data_filter"):
+            handle.extractall(destination, filter="data")
+        else:
+            handle.extractall(destination)
     candidates = sorted(destination.rglob("test_reads.fa"))
     if len(candidates) != 1:
         raise RuntimeError(
@@ -205,6 +207,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    # Manifest paths are resolved relative to the manifest, not the shell.
+    args.outdir = args.outdir.resolve()
     if args.threads < 1:
         raise SystemExit("--threads must be >= 1")
     plan = {

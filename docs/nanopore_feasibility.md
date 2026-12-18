@@ -1,8 +1,11 @@
 # Single-cell Nanopore feasibility assessment
 
-Status: revised two-path architecture and literature inventory, 2026-07-29.
-No large sequencing data were downloaded. Runtime work is paused pending
-review of this architecture.
+This July 2026 feasibility review records the original proposals.
+The two Nanopore workflows remain separate. For current execution evidence see the
+[official demo](validation/ciri_long_official_demo.md) and the
+[bounded CRR194209 check](validation/ciri_long_crr194209.md).
+The latter uses a subset of a bulk library and chromosome 12 only.
+Genome-wide validation and single-cell circRNA performance remain open.
 
 ## Revised decision: two separate paths
 

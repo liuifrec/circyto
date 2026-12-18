@@ -14,7 +14,6 @@ from circyto.manifest.ciri_long import (
     write_ciri_long_manifest_tsv,
 )
 
-
 runner = CliRunner()
 
 
@@ -164,3 +163,35 @@ def test_official_demo_script_dry_run_is_network_free(tmp_path: Path) -> None:
     assert payload["asset_name"] == "CIRI-long_test_data.tar.gz"
     assert payload["scientific_boundary"].startswith("Official bulk")
     assert not (tmp_path / "demo").exists()
+
+
+def test_official_demo_relative_outdir(tmp_path: Path, monkeypatch) -> None:
+    from scripts import run_ciri_long_official_demo as demo
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(demo, "query_demo_metadata", lambda **kw: {})
+    monkeypatch.setattr(demo, "_download", lambda **kw: {})
+
+    def extract(archive, destination):
+        folder = destination / "test_data"
+        folder.mkdir(parents=True)
+        (folder / "test_reads.fa").write_text(">r1\nACGT\n")
+        (folder / "mm10_chr12.fa").write_text(">chr12\nACGT\n")
+        (folder / "mm10_chr12.gtf").write_text("# test\n")
+        return folder
+
+    def call(**kwargs):
+        from circyto.manifest.ciri_long import read_ciri_long_manifest_tsv
+
+        row, = read_ciri_long_manifest_tsv(kwargs["manifest_path"])
+        assert Path(row.reads_path).is_file()
+        return {"call_manifest": "test.tsv"}
+
+    monkeypatch.setattr(demo, "_safe_extract", extract)
+    monkeypatch.setattr(demo, "run_ciri_long_call_stage", call)
+    monkeypatch.setattr(demo, "run_ciri_long_collapse_stage", lambda **kw: {})
+    monkeypatch.setattr(demo, "normalize_ciri_long_outputs", lambda **kw: {})
+    fake_bwa = tmp_path / "bwa"
+    fake_bwa.write_text("#!/bin/sh\nexit 0\n")
+    fake_bwa.chmod(0o755)
+    assert demo.main(["--outdir", "work/demo", "--bwa", str(fake_bwa), "--execute"]) == 0

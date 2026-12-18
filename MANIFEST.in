@@ -45,3 +45,11 @@ recursive-include docs/examples/explorer *.html *.json *.tsv *.txt *.png *.xml
 
 include docs/pycircdb.md
 include examples/validate_pycircdb.py
+
+include scripts/run_ciri_long_official_demo.py
+include scripts/prepare_ciri_long_crr194209.py
+include docs/ciri_long_adapter.md
+include docs/validation/ciri_long_official_demo.md
+include docs/validation/ciri_long_crr194209.md
+include testdata/ciri_long/cohort.info testdata/ciri_long/cohort.reads
+include testdata/ciri_long/cohort.expression testdata/ciri_long/cohort.isoforms

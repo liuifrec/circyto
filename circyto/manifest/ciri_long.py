@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import re
+import zlib
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Mapping
 
 from circyto.paths import resolve_manifest_path
-
 
 CIRI_LONG_SCHEMA_VERSION = "circyto.ciri_long_input.v1"
 CIRI_LONG_PLATFORM = "OXFORD_NANOPORE"
@@ -32,7 +33,8 @@ CIRI_LONG_REQUIRED_COLUMNS = [
     "biological_interpretation_boundary",
 ]
 
-_SAFE_SAMPLE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# CIRI-long 1.1.0 derives the low-confidence sibling from the first dot.
+_SAFE_SAMPLE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 _POLYA_SELECTION = re.compile(
     r"(?:poly\s*\(\s*a\s*\)|poly[-_ ]?a(?:denylated)?|oligo\s*\(\s*d?t\s*\)|oligo[-_ ]?d?t)",
     flags=re.IGNORECASE,
@@ -89,7 +91,8 @@ def _parse_boolean(value: object, *, field_name: str, prefix: str) -> bool:
 
 
 def _has_supported_read_suffix(path: Path) -> bool:
-    suffixes = [suffix.lower() for suffix in path.suffixes]
+    # find_ccs_reads selects its parser using case-sensitive suffixes.
+    suffixes = path.suffixes
     return (
         suffixes[-1:] in ([".fa"], [".fasta"], [".fq"], [".fastq"])
         or suffixes[-2:]
@@ -100,6 +103,43 @@ def _has_supported_read_suffix(path: Path) -> bool:
             [".fastq", ".gz"],
         )
     )
+
+
+def _check_first_read(path: Path, prefix: str) -> None:
+    """Probe one unwrapped CIRI-long record and its boundary.
+
+    The probe detects mislabeled files. It cannot establish library chemistry,
+    validate later records or guarantee the integrity of the entire gzip stream.
+    """
+    compressed = path.suffix == ".gz"
+    suffix = path.with_suffix("").suffix if compressed else path.suffix
+    fastq = suffix in {".fq", ".fastq"}
+    marker = b"@" if fastq else b">"
+    kind = "FASTQ" if fastq else "FASTA"
+    error = f"{prefix}: expected a raw {kind} first record in {path}"
+    try:
+        with (gzip.open if compressed else open)(path, "rb") as handle:
+            if handle.read(1) != marker:
+                raise ValueError(error)
+            header = handle.readline().rstrip(b"\r\n")
+            seq = handle.readline().rstrip(b"\r\n")
+            if not re.fullmatch(rb"[!-~]+(?: [ -~]*)?", header):
+                raise ValueError(error)
+            if not re.fullmatch(rb"[ACGTRYSWKMBDHVN]+", seq, re.IGNORECASE):
+                raise ValueError(error)
+            if fastq:
+                plus = handle.readline().rstrip(b"\r\n")
+                quality = handle.readline().rstrip(b"\r\n")
+                if (
+                    not re.fullmatch(rb"\+[ -~]*", plus)
+                    or len(quality) != len(seq)
+                    or not re.fullmatch(rb"[!-~]+", quality)
+                ):
+                    raise ValueError(error)
+            if handle.read(1) not in (b"", marker):
+                raise ValueError(error)
+    except (OSError, EOFError, zlib.error) as exc:
+        raise ValueError(f"{error}: {exc}") from exc
 
 
 def _poly_a_selection_evidence(row: CiriLongManifestRow) -> list[str]:
@@ -117,6 +157,18 @@ def _poly_a_selection_evidence(row: CiriLongManifestRow) -> list[str]:
         if _POLYA_SELECTION.search(str(value)):
             evidence.append(f"{key}={value!r}")
     return evidence
+
+
+def validate_ciri_long_sample_id(sample_id: str, *, prefix: str) -> None:
+    if not sample_id:
+        raise ValueError(f"{prefix}: empty sample_id")
+    if not _SAFE_SAMPLE_ID.fullmatch(sample_id):
+        raise ValueError(
+            f"{prefix}: unsafe sample_id={sample_id!r}; use letters, digits, "
+            "'_' or '-' only (dots break CIRI-long collapse)"
+        )
+    if sample_id in {"circ_ID", "isoform_ID"}:
+        raise ValueError(f"{prefix}: sample_id conflicts with a CIRI-long matrix header")
 
 
 def _validate_row(
@@ -140,13 +192,7 @@ def _validate_row(
             f"{prefix}: unsupported schema_version={row.schema_version!r}; "
             f"expected {CIRI_LONG_SCHEMA_VERSION!r}"
         )
-    if not row.sample_id:
-        raise ValueError(f"{prefix}: empty sample_id")
-    if not _SAFE_SAMPLE_ID.fullmatch(row.sample_id):
-        raise ValueError(
-            f"{prefix}: unsafe sample_id={row.sample_id!r}; use letters, digits, "
-            "'.', '_' or '-' and do not include path separators"
-        )
+    validate_ciri_long_sample_id(row.sample_id, prefix=prefix)
     if row.sequencing_platform != CIRI_LONG_PLATFORM:
         raise ValueError(
             f"{prefix}: sequencing_platform must be {CIRI_LONG_PLATFORM!r}; "
@@ -170,7 +216,7 @@ def _validate_row(
             f"{CIRI_LONG_LIBRARY_PREPARATION!r}; got {row.library_preparation!r}. "
             "Ordinary ONT cDNA and unknown chemistry are not CIRI-long-compatible."
         )
-    if not bool(row.circRNA_enrichment):
+    if row.circRNA_enrichment is not True:
         raise ValueError(
             f"{prefix}: circRNA_enrichment must be true for a CIRI-long input"
         )
@@ -211,8 +257,10 @@ def _validate_row(
             f"{prefix}: reads_path must end in .fa, .fasta, .fq, .fastq, "
             "or a gzip-compressed form"
         )
-    if validate_files and not reads_path.is_file():
-        raise FileNotFoundError(f"{prefix}: reads_path not found: {reads_path}")
+    if validate_files:
+        if not reads_path.is_file():
+            raise FileNotFoundError(f"{prefix}: reads_path not found: {reads_path}")
+        _check_first_read(reads_path, prefix)
     return CiriLongManifestRow(
         sample_id=row.sample_id,
         reads_path=str(reads_path),
@@ -242,6 +290,8 @@ def read_ciri_long_manifest_tsv(
     with path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         header = list(reader.fieldnames or [])
+        if len(set(header)) != len(header) or any(not h or h != h.strip() for h in header):
+            raise ValueError(f"{path}: duplicate, empty or whitespace-padded column name")
         missing = [
             column for column in CIRI_LONG_REQUIRED_COLUMNS if column not in header
         ]
@@ -252,6 +302,8 @@ def read_ciri_long_manifest_tsv(
             )
         for line_number, raw in enumerate(reader, start=2):
             prefix = f"{path}:{line_number}"
+            if None in raw or None in raw.values():
+                raise ValueError(f"{prefix}: expected exactly {len(header)} TSV fields")
             enrichment = _parse_boolean(
                 raw.get("circRNA_enrichment", ""),
                 field_name="circRNA_enrichment",
@@ -353,7 +405,7 @@ def validate_ciri_long_manifest_tsv(
     }
     try:
         rows = read_ciri_long_manifest_tsv(path, validate_files=strict)
-    except Exception as exc:
+    except (OSError, ValueError, csv.Error) as exc:
         message = str(exc)
         if "not found" in message:
             summary["missing_files"] = 1
